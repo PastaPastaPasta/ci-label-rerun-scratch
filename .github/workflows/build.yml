@@ -1,0 +1,142 @@
+# Generated from dashpay/dash develop:.github/workflows/build.yml (on/permissions/concurrency/check-skip steps verbatim)
+name: CI
+'on':
+  push: null
+  pull_request_target:
+    types:
+    - opened
+    - synchronize
+    - reopened
+    - labeled
+  workflow_dispatch:
+    inputs:
+      tier:
+        description: CI tier to run (pr, push, nightly, or full)
+        required: false
+        default: nightly
+        type: choice
+        options:
+        - pr
+        - push
+        - nightly
+        - full
+permissions:
+  actions: read
+  contents: read
+  packages: read
+  pull-requests: read
+concurrency:
+  group: |
+    ${{ github.workflow }}-${{
+      (github.event_name == 'pull_request_target' && github.event.action == 'labeled' && github.event.label.name != 'full-ci' && format('noop-label-{0}', github.run_id)) ||
+      (github.event_name == 'schedule' && format('nightly-{0}', github.ref)) ||
+      (github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.run_id)) ||
+      (vars.ALLOW_CONCURRENCY != '' && github.sha) ||
+      (github.event_name == 'pull_request_target' && github.event.pull_request.number) ||
+      (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && github.run_id) ||
+      (github.event_name == 'push' && github.ref) ||
+      github.run_id
+    }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' && github.event_name != 'schedule' }}
+jobs:
+  check-skip:
+    name: Check skip conditions
+    if: ${{ github.event_name != 'pull_request_target' || github.event.action != 'labeled' || github.event.label.name == 'full-ci' }}
+    runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.skip-check.outputs.skip }}
+      run-pr: ${{ steps.classify-tier.outputs.run-pr }}
+      run-push: ${{ steps.classify-tier.outputs.run-push }}
+      run-nightly: ${{ steps.classify-tier.outputs.run-nightly }}
+    steps:
+    - name: Check skip environment variables
+      id: skip-check
+      env:
+        SKIP_ON_PUSH: ${{ vars.SKIP_ON_PUSH }}
+        SKIP_ON_PR: ${{ vars.SKIP_ON_PR }}
+        REPOSITORY: ${{ github.repository }}
+      run: |
+        if [[ "${GITHUB_EVENT_NAME}" == "push" && "${SKIP_ON_PUSH}" != "" ]]; then
+          echo "Skipping build on push due to SKIP_ON_PUSH environment variable"
+          echo "skip=true" >> $GITHUB_OUTPUT
+        elif [[ "${GITHUB_EVENT_NAME}" == "pull_request_target" && "${SKIP_ON_PR}" != "" ]]; then
+          echo "Skipping build on pull request due to SKIP_ON_PR environment variable"
+          echo "skip=true" >> $GITHUB_OUTPUT
+        elif [[ "${GITHUB_EVENT_NAME}" == "schedule" && "${REPOSITORY}" != "dashpay/dash" ]]; then
+          echo "Skipping scheduled CI on fork repository ${REPOSITORY}"
+          echo "skip=true" >> $GITHUB_OUTPUT
+        else
+          echo "skip=false" >> $GITHUB_OUTPUT
+        fi
+    - name: Classify CI tier
+      id: classify-tier
+      if: ${{ steps.skip-check.outputs.skip == 'false' }}
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        DISPATCH_TIER: ${{ inputs.tier || '' }}
+        HAS_FULL_CI_LABEL: ${{ github.event_name == 'pull_request_target' && contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+      run: |
+        RUN_PR=false
+        RUN_PUSH=false
+        RUN_NIGHTLY=false
+        if [[ "${EVENT_NAME}" == "pull_request_target" ]]; then
+          RUN_PR=true
+          if [[ "${HAS_FULL_CI_LABEL}" == "true" ]]; then
+            RUN_PUSH=true
+            RUN_NIGHTLY=true
+          fi
+        elif [[ "${EVENT_NAME}" == "push" ]]; then
+          RUN_PR=true
+          RUN_PUSH=true
+        elif [[ "${EVENT_NAME}" == "schedule" ]]; then
+          RUN_NIGHTLY=true
+        elif [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
+          case "${DISPATCH_TIER}" in
+            pr)
+              RUN_PR=true
+              ;;
+            push)
+              RUN_PR=true
+              RUN_PUSH=true
+              ;;
+            full)
+              RUN_PR=true
+              RUN_PUSH=true
+              RUN_NIGHTLY=true
+              ;;
+            *)
+              RUN_NIGHTLY=true
+              ;;
+          esac
+        fi
+        echo "CI tier: pr=${RUN_PR} push=${RUN_PUSH} nightly=${RUN_NIGHTLY}"
+        {
+          echo "run-pr=${RUN_PR}"
+          echo "run-push=${RUN_PUSH}"
+          echo "run-nightly=${RUN_NIGHTLY}"
+        } >> "${GITHUB_OUTPUT}"
+  pr-tier:
+    name: linux64-build (PR tier)
+    needs:
+    - check-skip
+    runs-on: ubuntu-latest
+    if: needs.check-skip.outputs.skip == 'false' && needs.check-skip.outputs.run-pr == 'true'
+    steps:
+    - run: echo "linux64-build (PR tier) ran for ${{ github.event.pull_request.head.sha }}"
+  push-tier:
+    name: win64-build (push tier)
+    needs:
+    - check-skip
+    runs-on: ubuntu-latest
+    if: needs.check-skip.outputs.skip == 'false' && needs.check-skip.outputs.run-push == 'true'
+    steps:
+    - run: echo "win64-build (push tier) ran for ${{ github.event.pull_request.head.sha }}"
+  nightly-tier:
+    name: linux64_tsan-test (nightly tier)
+    needs:
+    - check-skip
+    runs-on: ubuntu-latest
+    if: needs.check-skip.outputs.skip == 'false' && needs.check-skip.outputs.run-nightly == 'true'
+    steps:
+    - run: echo "linux64_tsan-test (nightly tier) ran for ${{ github.event.pull_request.head.sha }}"
+
