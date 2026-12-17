@@ -1,13 +1,8 @@
-# Generated from dashpay/dash develop:.github/workflows/build.yml (on/permissions/concurrency/check-skip steps verbatim)
+# Generated from dashpay/dash ci/full-ci-label-rerun:.github/workflows/build.yml (on/permissions/concurrency/check-skip steps verbatim)
 name: CI
 'on':
   push: null
-  pull_request_target:
-    types:
-    - opened
-    - synchronize
-    - reopened
-    - labeled
+  pull_request_target: null
   workflow_dispatch:
     inputs:
       tier:
@@ -28,7 +23,6 @@ permissions:
 concurrency:
   group: |
     ${{ github.workflow }}-${{
-      (github.event_name == 'pull_request_target' && github.event.action == 'labeled' && github.event.label.name != 'full-ci' && format('noop-label-{0}', github.run_id)) ||
       (github.event_name == 'schedule' && format('nightly-{0}', github.ref)) ||
       (github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.run_id)) ||
       (vars.ALLOW_CONCURRENCY != '' && github.sha) ||
@@ -41,7 +35,6 @@ concurrency:
 jobs:
   check-skip:
     name: Check skip conditions
-    if: ${{ github.event_name != 'pull_request_target' || github.event.action != 'labeled' || github.event.label.name == 'full-ci' }}
     runs-on: ubuntu-latest
     outputs:
       skip: ${{ steps.skip-check.outputs.skip }}
@@ -75,12 +68,23 @@ jobs:
         EVENT_NAME: ${{ github.event_name }}
         DISPATCH_TIER: ${{ inputs.tier || '' }}
         HAS_FULL_CI_LABEL: ${{ github.event_name == 'pull_request_target' && contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+        GH_TOKEN: ${{ github.token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        REPOSITORY: ${{ github.repository }}
       run: |
         RUN_PR=false
         RUN_PUSH=false
         RUN_NIGHTLY=false
         if [[ "${EVENT_NAME}" == "pull_request_target" ]]; then
           RUN_PR=true
+          # A re-run replays the original event, so read the labels the pull
+          # request has now; full-ci takes effect by re-running the latest run.
+          if LABELS="$(gh api "repos/${REPOSITORY}/pulls/${PR_NUMBER}" --jq '.labels[].name')"; then
+            HAS_FULL_CI_LABEL=false
+            if grep -qxF full-ci <<< "${LABELS}"; then
+              HAS_FULL_CI_LABEL=true
+            fi
+          fi
           if [[ "${HAS_FULL_CI_LABEL}" == "true" ]]; then
             RUN_PUSH=true
             RUN_NIGHTLY=true
